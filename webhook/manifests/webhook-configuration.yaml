@@ -1,0 +1,32 @@
+# Replace <CA_BUNDLE> with the base64-encoded CA certificate used to sign
+# the webhook server cert (see scripts/generate-webhook-certs.sh).
+# In production, prefer cert-manager's cainjector instead of hand-editing.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: cspm-drift-sentinel
+  labels:
+    app.kubernetes.io/name: cspm-drift-sentinel
+webhooks:
+  - name: validate.cspm.rohitkarra.dev
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 5
+    clientConfig:
+      service:
+        namespace: cspm
+        name: cspm-webhook
+        path: /validate
+        port: 443
+      caBundle: <CA_BUNDLE>
+    rules:
+      - operations: ["CREATE", "UPDATE"]
+        apiGroups: ["", "apps", "batch"]
+        apiVersions: ["v1"]
+        resources: ["pods", "deployments", "statefulsets", "daemonsets", "jobs"]
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: ["kube-system", "cspm"]

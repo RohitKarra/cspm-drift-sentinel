@@ -1,0 +1,38 @@
+groups:
+  - name: cspm-compliance
+    rules:
+      - alert: ComplianceScoreBelowThreshold
+        expr: cspm_compliance_score < 90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Compliance score below 90% for {{ $labels.provider }}"
+          description: "Provider {{ $labels.provider }} compliance score is {{ $value }}%. Investigate open findings."
+
+      - alert: CriticalFindingsOpen
+        expr: cspm_open_findings{severity="critical"} > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Critical CSPM findings open on {{ $labels.provider }}"
+          description: "{{ $value }} critical finding(s) open — likely a public bucket or wildcard IAM role."
+
+      - alert: RemediationMTTRHigh
+        expr: histogram_quantile(0.95, rate(cspm_remediation_duration_seconds_bucket[1h])) > 900
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 remediation MTTR above 15 minutes"
+          description: "Self-healing is slow — check the remediation engine and GitOps sync path."
+
+      - alert: WebhookDenyRateHigh
+        expr: rate(cspm_webhook_decisions_total{decision="denied"}[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Admission webhook denying more than 0.1 req/s"
+          description: "Deployments are being blocked — check whether a bad image or policy change is the cause."

@@ -1,0 +1,63 @@
+services:
+  api:
+    build: .
+    container_name: cspm-api
+    environment:
+      CSPM_PROVIDER: ${CSPM_PROVIDER:-mock}
+      CSPM_REMEDIATION_DRY_RUN: "true"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    ports:
+      - "8000:8000"
+    depends_on:
+      - otel-collector
+    restart: unless-stopped
+
+  webhook:
+    build: .
+    container_name: cspm-webhook
+    # In compose the webhook runs plain HTTP for local testing; in a real
+    # cluster it must run TLS (see webhook/manifests + scripts/generate-webhook-certs.sh).
+    command: ["uvicorn", "cspm.webhook.server:app", "--host", "0.0.0.0", "--port", "8443"]
+    ports:
+      - "8443:8443"
+    restart: unless-stopped
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.111.0
+    container_name: cspm-otel
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    volumes:
+      - ./observability/otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+    ports:
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.0.0
+    container_name: cspm-prometheus
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports:
+      - "9090:9090"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--web.enable-lifecycle"
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: cspm-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/cspm-dashboard.json
+    volumes:
+      - ./observability/grafana-dashboard.json:/etc/grafana/provisioning/dashboards/cspm-dashboard.json:ro
+      - ./observability/grafana-datasource.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
