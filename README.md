@@ -1,64 +1,79 @@
 # cspm-drift-sentinel
 
-Real-time Cloud Security Posture Management (CSPM) and self-healing drift
-remediation across multi-cloud storage, IAM, and Kubernetes workloads.
+[![CI](https://github.com/RohitKarra/cspm-drift-sentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/RohitKarra/cspm-drift-sentinel/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/RohitKarra/cspm-drift-sentinel/actions/workflows/codeql.yml/badge.svg)](https://github.com/RohitKarra/cspm-drift-sentinel/actions/workflows/codeql.yml)
+[![Security Scan](https://github.com/RohitKarra/cspm-drift-sentinel/actions/workflows/security-scan.yml/badge.svg)](https://github.com/RohitKarra/cspm-drift-sentinel/actions/workflows/security-scan.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-> **Status:** v0.1.0 — mock-first, runnable with zero cloud credentials.
-> Live AWS (boto3) and GCP (google-cloud-storage) providers are built in and
-> selected with `CSPM_PROVIDER=aws|gcp|all`.
+Real-time **Cloud Security Posture Management (CSPM)** and **self-healing drift remediation** across multi-cloud storage, IAM, and Kubernetes workloads.
 
-## The problem
+> **Mock-first & zero-credential quickstart:** Run the complete audit, admission webhook, and dry-run remediation loop locally with zero cloud accounts. Switch to live AWS (`boto3`) and GCP (`google-cloud-storage`) control planes with `CSPM_PROVIDER=aws|gcp|all`.
 
-Cloud drift is silent and fast. Someone flips an S3 bucket public in the
-console, disables versioning "temporarily", or attaches a wildcard IAM policy
-— and the Terraform state in Git no longer matches reality. Traditional CSPM
-tools *report* this hours later in a dashboard nobody watches. By then the
-bucket has been scraped.
+---
 
-`cspm-drift-sentinel` closes the loop in three places:
+## Table of Contents
 
-1. **Detect** — an async FastAPI auditor continuously interrogates AWS/GCP
-   control planes against CIS-style checks (bucket versioning, customer-managed
-   KMS encryption + key rotation, public-access blocks, wildcard IAM).
-2. **Prevent** — a Kubernetes Validating Admission Webhook blocks
-   non-compliant workloads *before* they run (`:latest` images, root
-   containers, privileged pods, missing resource limits).
-3. **Heal** — a remediation engine turns each finding into a draft GitHub PR
-   with a Terraform fix and triggers a GitOps sync (Flux/Argo CD), so live
-   state is reconciled back to Git. Dry-run is the default; nothing is ever
-   pushed or applied without a human merge.
+- [Why cspm-drift-sentinel?](#why-cspm-drift-sentinel)
+- [Architecture](#architecture)
+- [Quickstart (Local, No Credentials)](#quickstart-local-no-credentials)
+- [REST API Reference](#rest-api-reference)
+- [CIS-Style Security Checks](#cis-style-security-checks)
+- [Kubernetes Validating Admission Webhook](#kubernetes-validating-admission-webhook)
+- [Self-Healing Remediation Loop](#self-healing-remediation-loop)
+- [Observability & Alerting](#observability--alerting)
+- [Reference Benchmarks](#reference-benchmarks)
+- [Running with Docker & kind](#running-with-docker--kind)
+- [Connecting Live AWS & GCP Accounts](#connecting-live-aws--gcp-accounts)
+- [CI/CD & Security Automation](#cicd--security-automation)
+- [Roadmap & Contributing](#roadmap--contributing)
+- [Security & License](#security--license)
+
+---
+
+## Why cspm-drift-sentinel?
+
+Cloud drift is silent and fast. A console change disables S3 versioning, exposes a bucket publicly, or attaches a wildcard IAM policy — and Terraform in Git no longer matches live infrastructure. Traditional CSPM dashboards report issues hours later.
+
+`cspm-drift-sentinel` closes the loop across three layers:
+
+1. **Detect** — An async FastAPI auditor interrogates AWS/GCP control planes against CIS Benchmark v1.5 style rules (bucket versioning, customer-managed KMS encryption + rotation, public-access blocks, wildcard IAM).
+2. **Prevent** — A Kubernetes Validating Admission Webhook rejects non-compliant pods *before* scheduling (`:latest` tags, root containers, privileged specs, host namespaces, missing resource limits).
+3. **Heal** — A dry-run-safe remediation engine synthesizes a draft GitHub PR containing the Terraform patch and queues a Flux/Argo CD sync so state reconciles back through GitOps.
+
+---
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    subgraph Cloud["Cloud control planes"]
+    subgraph Cloud["Cloud Control Planes"]
         AWS["AWS S3 / IAM\n(boto3)"]
         GCP["GCP GCS / IAM\n(google-cloud)"]
-        MOCK["Mock providers\n(no credentials)"]
+        MOCK["Mock Providers\n(zero credentials)"]
     end
 
     subgraph Sentinel["cspm-drift-sentinel"]
-        API["FastAPI auditor\nPOST /scan · GET /findings"]
-        CHECKS["CIS-style checks\nSTORAGE-01..04 · IAM-01"]
-        STORE["Finding store\n+ compliance score"]
-        REM["Remediation engine\n(dry-run safe)"]
+        API["FastAPI Auditor\nPOST /scan · GET /findings"]
+        CHECKS["CIS Checks\nSTORAGE-01..04 · IAM-01"]
+        STORE["Finding Store\n+ Compliance Score"]
+        REM["Remediation Engine\n(dry-run default)"]
     end
 
     subgraph K8s["Kubernetes"]
-        WH["Validating webhook\n/validate"]
+        WH["Validating Webhook\n/validate"]
         DEP["Deployments / Pods"]
     end
 
     subgraph GitOps["GitOps"]
-        PR["Draft PR (Terraform fix)\nGitHub API"]
-        SYNC["Flux / Argo CD sync"]
+        PR["Draft Terraform Fix PR\nGitHub API"]
+        SYNC["Flux / Argo CD Sync"]
     end
 
     subgraph Obs["Observability"]
         PROM["Prometheus /metrics"]
-        GRAF["Grafana dashboard"]
-        OTEL["OpenTelemetry traces"]
+        GRAF["Grafana Dashboard"]
+        OTEL["OpenTelemetry Traces"]
     end
 
     AWS --> API
@@ -67,183 +82,173 @@ flowchart LR
     API --> CHECKS --> STORE --> REM
     REM --> PR
     REM --> SYNC
-    DEP -- "admission review" --> WH
-    WH -- "allow / deny" --> DEP
+    DEP -- "AdmissionReview" --> WH
+    WH -- "Allow / Deny" --> DEP
     API --> PROM --> GRAF
     API --> OTEL
 ```
 
-## Quickstart (no Docker, no credentials)
+---
+
+## Quickstart (Local, No Credentials)
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r requirements-dev.txt
-.venv/bin/pip install -e .
-cp .env.example .env        # defaults already run mock-first
-.venv/bin/uvicorn cspm.app.main:app --port 8000
-# or: bash scripts/run_local.sh   (starts API on :8000 + webhook on :8443)
+git clone https://github.com/RohitKarra/cspm-drift-sentinel.git
+cd cspm-drift-sentinel
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt -r requirements-dev.txt
+pip install -e .
+cp .env.example .env
 
+# Start FastAPI auditor (:8000) — or run `bash scripts/run_local.sh` for API + webhook (:8443)
+uvicorn cspm.app.main:app --port 8000
+```
+
+Exercise the full detect → inspect → remediate loop:
+
+```bash
 curl -s -X POST localhost:8000/scan | python -m json.tool
 curl -s localhost:8000/compliance | python -m json.tool
 curl -s localhost:8000/findings?severity=critical | python -m json.tool
 ```
 
-The seeded mock fixtures deliberately mix compliant and drifted resources, so
-the first scan already demonstrates the full loop: **8 findings, 3 critical,
-5 high** — AWS compliance **64.29%**, GCP **66.67%**.
+Seeded mock fixtures intentionally mix compliant and drifted resources, producing **8 findings (3 critical, 5 high)** — AWS compliance **64.29%**, GCP **66.67%**.
 
-## API
+---
+
+## REST API Reference
 
 | Endpoint | Method | Description |
-|---|---|---|
-| `/` | GET | Service info + endpoint list |
-| `/health`, `/ready` | GET | Liveness / readiness |
-| `/scan?provider=aws\|gcp\|all` | POST | Run an audit now, store findings |
-| `/findings?severity=&provider=&status=` | GET | List findings (filtered) |
-| `/findings/{id}` | GET | One finding |
-| `/compliance` | GET | Per-provider score + open findings |
-| `/remediate/{id}?dry_run=true` | POST | Build PR + GitOps payloads (dry-run default) |
-| `/metrics` | GET | Prometheus metrics |
-| `/providers` | GET | Configured providers |
+| --- | --- | --- |
+| `/` | `GET` | Service metadata and endpoint directory |
+| `/health`, `/ready` | `GET` | Liveness and readiness probes |
+| `/scan?provider=aws\|gcp\|all` | `POST` | Run an audit and update finding store |
+| `/findings?severity=&provider=&status=` | `GET` | Filter findings by severity, cloud, or status |
+| `/findings/{id}` | `GET` | Fetch one finding by deterministic ID |
+| `/compliance` | `GET` | Per-provider compliance score & open finding counts |
+| `/remediate/{id}?dry_run=true` | `POST` | Generate Terraform PR + GitOps sync payloads (dry-run default) |
+| `/metrics` | `GET` | Prometheus scrape endpoint |
+| `/providers` | `GET` | Active provider configuration |
 
-## Checks (CIS Benchmark v1.5 style)
+---
 
-| Check | What it verifies | Severity |
-|---|---|---|
-| `CSPM-STORAGE-01` | Bucket versioning enabled (S3 + GCS) | High |
-| `CSPM-STORAGE-02` | Default encryption uses a **customer-managed** KMS key (SSE-S3 / Google-managed does not count) | High |
-| `CSPM-STORAGE-03` | KMS key rotation enabled (not applicable without a CMK — reported as pass, no double-count) | Medium |
-| `CSPM-STORAGE-04` | Public access blocked and no public ACL (`allUsers`/`AllUsers`) | Critical |
-| `CSPM-IAM-01` | No wildcard IAM actions (`Action: *` on `Resource: *`) | Critical |
+## CIS-Style Security Checks
 
-Findings get stable deterministic IDs (`fnd-<sha12 of check:provider:resource>`)
-so re-scans are idempotent. A finding that re-appears after remediation is
-re-opened; a finding absent from a fresh scan auto-resolves.
+| Check ID | Policy Verified | Severity |
+| --- | --- | --- |
+| `CSPM-STORAGE-01` | Bucket versioning enabled (AWS S3 & GCP GCS) | High |
+| `CSPM-STORAGE-02` | Default encryption uses a **customer-managed** KMS key (CMK) | High |
+| `CSPM-STORAGE-03` | KMS key rotation enabled on active CMKs | Medium |
+| `CSPM-STORAGE-04` | Public access blocked & no public ACL (`allUsers`/`AllUsers`) | Critical |
+| `CSPM-IAM-01` | No wildcard IAM statements (`Action: *` on `Resource: *`) | Critical |
 
-## Admission webhook
+Every finding receives a deterministic ID (`fnd-<sha12 of check:provider:resource>`) so re-scans are idempotent: regressions re-open cleanly and resolved drift auto-closes.
 
-Policies enforced at deploy time (`src/cspm/webhook/handler.py`):
+---
 
-| Rule | Deny when… |
-|---|---|
-| W1 | Container image is `:latest`, untagged, or not digest-pinned |
-| W2 | Container may run as root (`runAsNonRoot` unset / `runAsUser: 0`) |
-| W3 | Privileged container or `allowPrivilegeEscalation` not `false` |
-| W4 | `hostNetwork` / `hostPID` / `hostIPC` |
-| W5 | CPU or memory limits missing |
+## Kubernetes Validating Admission Webhook
 
-The handler is a pure function over the `AdmissionReview` dict — unit-tested
-without a cluster. Manifests live in `webhook/manifests/`; generate TLS certs
-with `scripts/generate-webhook-certs.sh` (or cert-manager in production) and
-deploy with `kubectl apply -f webhook/manifests/`.
+Pure admission policy handler in `src/cspm/webhook/handler.py`:
 
-## Remediation
+| Rule | Denies Workload When |
+| --- | --- |
+| `W1` | Container image uses `:latest`, is untagged, or is not digest-pinned |
+| `W2` | Container may run as root (`runAsNonRoot` unset or `runAsUser: 0`) |
+| `W3` | Privileged container or `allowPrivilegeEscalation` is not `false` |
+| `W4` | `hostNetwork`, `hostPID`, or `hostIPC` enabled |
+| `W5` | CPU or memory limits omitted |
 
-`POST /remediate/{finding_id}` (dry-run by default):
+Manifests live in `webhook/manifests/`. Generate local TLS certs via `scripts/generate-webhook-certs.sh` (or use `cert-manager` in production).
 
-1. Builds a remediation plan (detect → fix → PR → GitOps sync → re-scan).
-2. Builds the exact GitHub draft-PR payload — Terraform patch included in
-   the body, `draft: true`, labelled `cspm` / `drift-remediation` / `automated`.
-3. Builds the Flux/Argo CD sync-trigger payload.
+---
 
-Dry-run **never makes a network call** (proven by a test with a MockTransport
-that explodes on any request). Live mode requires `CSPM_REMEDIATION_DRY_RUN=false`
-plus `GITHUB_TOKEN`, and fails safe without a token.
+## Self-Healing Remediation Loop
 
-## Observability
+`POST /remediate/{finding_id}` defaults to `dry_run=true` (proven via unit tests never to trigger outbound network calls):
 
-- **Prometheus** (`/metrics`): `cspm_scans_total`, `cspm_findings_total`,
-  `cspm_compliance_score`, `cspm_open_findings`, `cspm_remediations_total`,
-  `cspm_remediation_duration_seconds` (MTTR histogram), `cspm_webhook_decisions_total`.
-- **Grafana**: `observability/grafana-dashboard.json` — compliance score gauge,
-  open findings by severity, remediation MTTR p50/p95, webhook decisions.
-- **Alerts**: `observability/alerts.yml` — score < 90%, any critical finding
-  open, p95 MTTR > 15 min, webhook deny-rate spike.
-- **OpenTelemetry**: traces exported to OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT`
-  is set; otherwise tracing is a no-op and the service still runs.
+1. Builds a step-by-step remediation plan (`detect → patch → draft PR → GitOps sync → re-scan`).
+2. Synthesizes a GitHub Draft PR payload with the Terraform fix and labels (`cspm`, `drift-remediation`, `automated`).
+3. Emits a Flux/Argo CD reconciliation trigger payload.
 
-## Benchmarks
+Live PR creation requires `CSPM_REMEDIATION_DRY_RUN=false` and `GITHUB_TOKEN`, failing safe when credentials are absent.
 
-Measured on this VM (Python 3.12, mock providers, via `scripts/smoke_benchmark.py`,
-FastAPI TestClient — no network, no Docker):
+---
+
+## Observability & Alerting
+
+- **Prometheus (`/metrics`):** `cspm_scans_total`, `cspm_findings_total`, `cspm_compliance_score`, `cspm_open_findings`, `cspm_remediations_total`, `cspm_remediation_duration_seconds`, and `cspm_webhook_decisions_total`.
+- **Grafana:** Ready-to-import dashboard in `observability/grafana-dashboard.json`.
+- **Alert Rules:** `observability/alerts.yml` (compliance < 90%, open critical findings, MTTR p95 > 15m, webhook deny spikes).
+- **OpenTelemetry:** Exports OTLP traces when `OTEL_EXPORTER_OTLP_ENDPOINT` is configured; safely no-ops otherwise.
+
+---
+
+## Reference Benchmarks
+
+Reproduce locally with `python scripts/smoke_benchmark.py` (Python 3.12, mock providers, FastAPI TestClient):
 
 | Operation | Result |
-|---|---|
-| Full scan, both providers (8 resources, 23 checks) | mean **7.25 ms**, p50 3.16 ms, p95 18.08 ms (n=20) |
-| Webhook admission decision (pure handler) | mean **~30–60 µs** (n=1000) |
-| Dry-run remediation (PR + GitOps payload build) | **~2.1 ms** |
-| Seeded-fixture compliance | AWS 64.29% · GCP 66.67% · 8 findings (3 critical, 5 high) |
-| Test suite | **41 tests, 0.39 s** |
+| --- | --- |
+| Full scan across AWS + GCP fixtures (8 resources, 23 checks) | mean **7.25 ms**, p50 3.16 ms, p95 18.08 ms (n=20) |
+| Webhook admission decision (pure handler) | mean **~30–60 µs** (n=1,000) |
+| Dry-run remediation payload synthesis | **~2.1 ms** |
+| Test suite (`pytest -v`) | **41 tests passing (~0.4s)** |
 
-Live-provider scan latency is dominated by AWS/GCP API round-trips (typically
-100–400 ms per bucket for the 4 storage calls) — the auditor fans providers
-out concurrently with `asyncio.gather` and runs boto3 calls in threads so the
-event loop never blocks.
+Live AWS/GCP scans fan out concurrently with `asyncio.gather` and offload synchronous SDK calls to worker threads so the FastAPI event loop stays responsive.
 
-## Docker / kind (run on your Mac — Docker is installed there)
+---
+
+## Running with Docker & kind
 
 ```bash
-# Full stack: API + webhook + OTel collector + Prometheus + Grafana
+# Full local stack: API (:8000), webhook, OTel collector, Prometheus (:9090), Grafana (:3000)
 docker compose up --build
-# API: http://localhost:8000 · Prometheus: :9090 · Grafana: :3000 (admin/admin)
 
-# Kubernetes smoke test (kind + kubectl required)
+# End-to-end Kubernetes admission webhook smoke test (requires kind + kubectl)
 bash scripts/kind-smoke-test.sh
-# Proves a non-compliant Deployment is DENIED and a compliant one is admitted.
 ```
 
-Manual kind steps (what the script does):
+The kind smoke test applies `examples/denied-deployment.yaml` (verifying denial) and `examples/allowed-deployment.yaml` (verifying admission).
+
+---
+
+## Connecting Live AWS & GCP Accounts
 
 ```bash
-kind create cluster --name cspm-test
-docker build -t cspm-drift-sentinel:local .
-kind load docker-image cspm-drift-sentinel:local --name cspm-test
-bash scripts/generate-webhook-certs.sh
-kubectl apply -f webhook/manifests/ -f webhook/manifests/webhook-configuration.rendered.yaml
-kubectl -n cspm rollout status deployment/cspm-webhook
-kubectl apply -f examples/denied-deployment.yaml   # expect: denied
-kubectl apply -f examples/allowed-deployment.yaml  # expect: admitted
-```
-
-## Live providers
-
-```bash
-# AWS — standard boto3 credential chain (env vars, ~/.aws, IAM role)
+# AWS (standard boto3 credential chain / IAM role)
 CSPM_PROVIDER=aws AWS_REGION=us-east-1 uvicorn cspm.app.main:app --port 8000
-# GCP — Application Default Credentials / service-account JSON
+
+# GCP (Application Default Credentials / service account)
 CSPM_PROVIDER=gcp GOOGLE_APPLICATION_CREDENTIALS=/path/to/sa.json GCP_PROJECT_ID=my-project \
   uvicorn cspm.app.main:app --port 8000
 ```
 
-## Project layout
+---
 
-```
-src/cspm/
-  app/main.py            FastAPI service (/scan, /findings, /compliance, /metrics, /remediate)
-  checks.py              CIS-style checks + finding construction
-  scanner.py             async audit engine (providers -> resources -> checks)
-  store.py               in-memory finding store (swap for Postgres/Redis)
-  remediation.py         dry-run-safe PR + GitOps sync engine
-  telemetry.py           OTel tracing + Prometheus metrics
-  config.py              settings + provider selection (mock-first)
-  models.py              Pydantic models (Finding, ScanReport, Bucket, IamRole)
-  providers/             mock.py (default) · aws.py (boto3) · gcp.py (google-cloud)
-  webhook/               handler.py (pure policy) · server.py (FastAPI /validate)
-webhook/manifests/       namespace, deployment, service, ValidatingWebhookConfiguration
-observability/           prometheus.yml · alerts.yml · grafana-dashboard.json · otel collector
-examples/                allowed / denied Deployments for kind testing
-tests/                   41 tests: checks, API, webhook, remediation, integration
-.github/workflows/ci.yml pytest (3.11/3.12) + ruff + YAML validation + docker build
-```
+## CI/CD & Security Automation
 
-## Development
+Every push and pull request runs:
+- **CI (`.github/workflows/ci.yml`):** Python 3.11 & 3.12 test matrix, `ruff` lint, YAML/JSON schema validation, Docker image build & live `/health` + `/scan` container smoke test.
+- **CodeQL (`.github/workflows/codeql.yml`):** Static analysis for Python & GitHub Actions.
+- **Security Scan (`.github/workflows/security-scan.yml`):** Trivy filesystem/Dockerfile/Kubernetes scan (SARIF upload), Gitleaks secret detection, and PR Dependency Review.
+- **PR Review & Hygiene (`.github/workflows/pr-review.yml`):** Conventional Commit PR title validation, automatic path-based labeling, and PR change-size review summary.
+- **Dependabot (`.github/dependabot.yml`):** Weekly automated updates for pip, Docker, and GitHub Actions.
 
-```bash
-.venv/bin/pytest -v            # 41 tests
-.venv/bin/ruff check src tests # lint
-.venv/bin/python -m compileall -q src tests
-.venv/bin/python scripts/smoke_benchmark.py   # timings above
-```
+---
 
-## License
+## Roadmap & Contributing
 
-MIT — see [LICENSE](LICENSE).
+We welcome contributions of all sizes! Browse [open issues](https://github.com/RohitKarra/cspm-drift-sentinel/issues) and [`good first issue`](https://github.com/RohitKarra/cspm-drift-sentinel/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22) items to get started, including:
+- Persistent finding storage backend (SQLite / PostgreSQL)
+- Additional CIS checks (S3 access logging, CloudTrail, IMDSv2)
+- Azure Storage & RBAC provider support
+- Helm chart packaging for the auditor + admission webhook
+
+Please read [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md) before opening a pull request.
+
+---
+
+## Security & License
+
+- **Security:** See [SECURITY.md](SECURITY.md) for responsible disclosure instructions.
+- **License:** MIT — see [LICENSE](LICENSE).

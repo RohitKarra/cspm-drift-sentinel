@@ -1,0 +1,23 @@
+python:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'src/**'
+          - 'tests/**'
+          - 'scripts/**'
+kubernetes:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'webhook/**'
+          - 'examples/**'
+observability:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'observability/**'
+ci:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '.github/**'
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '**/*.md'
