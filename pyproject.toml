@@ -20,7 +20,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
 ]
 dependencies = [
-    "fastapi>=0.115,<0.117",
+    "fastapi>=0.115,<0.169",
     "uvicorn[standard]>=0.30",
     "pydantic>=2.9",
     "httpx>=0.27",
